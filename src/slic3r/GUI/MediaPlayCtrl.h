@@ -32,6 +32,7 @@
 #include <string>
 #include <atomic>
 
+class wxActivityIndicator;
 class Button;
 class Label;
 
@@ -90,6 +91,8 @@ protected:
 
 private:
     void load();
+    void show_loading(bool loading);
+    bool printer_ready() const;
 
     void update_camera_switch_tooltip();
 
@@ -168,6 +171,10 @@ private:
     ::Label * m_label_status;
 
     std::shared_ptr<FileTransferObject> m_image_transfer;
+
+    wxActivityIndicator *m_loading;
+    wxTimer m_loading_timeout;
+    bool m_waiting_for_printer = false;
 
     int m_last_camera = -2;  // Track last camera value to avoid redundant tooltip updates
 };

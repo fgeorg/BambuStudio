@@ -55,13 +55,19 @@ G_BEGIN_DECLS
 G_DECLARE_FINAL_TYPE (GstBambuSrc, gst_bambusrc,
     GST, BAMBUSRC, GstPushSrc)
 
-typedef void *Bambu_Tunnel;
+#ifndef EXTERNAL_GST_PLUGIN
+#define BAMBU_DYNAMIC
+#endif
+#include "BambuTunnel.h"
 
 struct _GstBambuSrc
 {
   GstPushSrc element;
   GstCaps *src_caps;
   gchar *location;
+#ifdef BAMBU_DYNAMIC
+  BambuLib lib;
+#endif
   Bambu_Tunnel tnl;
   GstClockTime sttime;
   int video_type;

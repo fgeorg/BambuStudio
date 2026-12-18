@@ -189,7 +189,7 @@ namespace pt = boost::property_tree;
 
 struct StaticBambuLib
 {
-    static void reset();
+    static void bind(bool available);
     static void release();
 };
 
@@ -2036,7 +2036,6 @@ void GUI_App::restart_networking()
 {
     BOOST_LOG_TRIVIAL(info) << boost::format("enter, mainframe %1%")%mainframe;
     on_init_network(true);
-    StaticBambuLib::reset();
     if(m_agent) {
         init_networking_callbacks();
         m_agent->set_on_ssdp_msg_fn(
@@ -3977,6 +3976,7 @@ __retry:
 
 void GUI_App::attach_network_agent(const NetworkLoadResult &result)
 {
+    StaticBambuLib::bind(result.agent != nullptr);
     m_networking_compatible = result.compatible;
     if (result.need_update)
         m_networking_need_update = true;
@@ -4058,6 +4058,15 @@ void GUI_App::start_network_loading()
     });
 }
 
+void GUI_App::open_tab_after_network_load(int tab)
+{
+    if (tab == m_tab_after_network_load)
+        return;
+    m_tab_after_network_load = tab;
+    mainframe->m_tabpanel->SetPageText(MainFrame::tpMonitor,
+        " " + (tab == MainFrame::tpMonitor ? _L("Loading...") : _L("Device")));
+}
+
 void GUI_App::on_network_loaded(const NetworkLoadResult &result)
 {
     if (m_network_loader.joinable())
@@ -4093,7 +4102,7 @@ void GUI_App::on_network_loaded(const NetworkLoadResult &result)
 
     if (m_tab_after_network_load >= 0 && mainframe) {
         int tab = m_tab_after_network_load;
-        m_tab_after_network_load = -1;
+        open_tab_after_network_load(-1);
         mainframe->select_tab(size_t(tab));
     }
     perf_mark("Network ready");

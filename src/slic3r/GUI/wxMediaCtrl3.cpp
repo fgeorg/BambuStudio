@@ -30,14 +30,9 @@ EVT_PAINT(wxMediaCtrl3::paintEvent)
 
 END_EVENT_TABLE()
 
-struct StaticBambuLib : BambuLib
-{
-    static StaticBambuLib &get(BambuLib *);
-};
-
 wxMediaCtrl3::wxMediaCtrl3(wxWindow *parent)
     : wxWindow(parent, wxID_ANY)
-    , BambuLib(StaticBambuLib::get(this))
+    , BambuLib{}
     , m_thread([this] { PlayThread(); })
     , m_frame_buffer(9)
 {
@@ -571,7 +566,8 @@ void wxMediaCtrl3::PlayThread()
 
         Bambu_Tunnel tunnel = nullptr;
         auto t0 = std::chrono::steady_clock::now();
-        int error = Bambu_Create(&tunnel, m_url->BuildURI().ToUTF8());
+        static_cast<BambuLib &>(*this) = bambulib_get();
+        int error = Bambu_Create(&tunnel, url->BuildURI().ToUTF8());
         if (error == 0) m_tunnel.store(tunnel);
         if (error == 0) {
             Bambu_SetLogger(tunnel, &wxMediaCtrl3::bambu_log, this);

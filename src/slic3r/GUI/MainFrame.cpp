@@ -1091,6 +1091,8 @@ void MainFrame::update_layout()
 
         m_tabpanel->Bind(wxCUSTOMEVT_NOTEBOOK_SEL_CHANGED, [this](wxCommandEvent& evt)
         {
+            if (evt.GetId() != tpMonitor)
+                wxGetApp().open_tab_after_network_load(-1);
             // jump to 3deditor under preview_only mode
             if (evt.GetId() == tp3DEditor){
                 wxCommandEvent event(EVT_SWITCH_TO_PREPARE_TAB);
@@ -1104,7 +1106,10 @@ void MainFrame::update_layout()
                 if (wxWindow *cur = m_tabpanel->GetCurrentPage()) cur->SetFocus();
                 return;
             }
-            evt.Skip();
+            if (evt.GetId() >= 0 && evt.GetId() != m_tabpanel->GetSelection()) {
+                wxBusyCursor busy;
+                m_tabpanel->SetSelection(evt.GetId());
+            }
         });
 
         m_plater->Show();
@@ -1367,6 +1372,8 @@ void MainFrame::init_tabpanel()
     m_tabpanel->Bind(wxEVT_NOTEBOOK_PAGE_CHANGING, [this](wxBookCtrlEvent& e) {
         int old_sel = e.GetOldSelection();
         int new_sel = e.GetSelection();
+        if (e.GetEventObject() == m_tabpanel && new_sel != tpMonitor)
+            wxGetApp().open_tab_after_network_load(-1);
 
         //if (bool test = false) {
         //    SupportRecommendDialog* dialog = new SupportRecommendDialog(nullptr, _L("Notice"));;

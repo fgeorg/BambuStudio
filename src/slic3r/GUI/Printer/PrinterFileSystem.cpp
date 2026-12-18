@@ -18,6 +18,7 @@
 #include "nlohmann/json.hpp"
 
 #include <cstring>
+#include <mutex>
 #include "libslic3r/Log.hpp"
 
 #ifndef NDEBUG
@@ -75,17 +76,14 @@ static std::map<int, std::string> error_messages = {
      {PrinterFileSystem::SEND_ERR, L("File upload failed, please try again.")}
 };
 
-struct StaticBambuLib : BambuLib {
-    static StaticBambuLib &get(BambuLib * copy = nullptr);
-    static int Fake_Bambu_Create(Bambu_Tunnel*, char const*) { return -2; }
-    static void reset();
+struct StaticBambuLib
+{
+    static void bind(bool available);
     static void release();
-private:
-    std::vector<BambuLib *> copies_;
 };
 
 PrinterFileSystem::PrinterFileSystem()
-    : BambuLib(StaticBambuLib::get(this))
+    : BambuLib{}
 {
     if (!default_thumbnail.IsOk()) {
         Slic3r::GUI::BitmapCache c;
@@ -1752,6 +1750,7 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
             BOOST_LOG_TRIVIAL(info) << "Connecting";
             SendChangedEvent(EVT_STATUS_CHANGED, m_status);
             Bambu_Tunnel tunnel = nullptr;
+            static_cast<BambuLib &>(*this) = bambulib_get();
             int ret = Bambu_Create(&tunnel, url.c_str());
             if (ret == 0) {
 
@@ -1819,13 +1818,9 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
 #include <dlfcn.h>
 #endif
 
-#if defined(_MSC_VER) || defined(_WIN32)
-static HMODULE module = NULL;
-#else
-static void* module = NULL;
-#endif
+using SourceModule = decltype(Slic3r::NetworkAgent::get_bambu_source_entry());
 
-static void* get_function(const char* name)
+static void* get_function(SourceModule module, const char* name)
 {
     void* function = nullptr;
 
@@ -1846,24 +1841,23 @@ static void* get_function(const char* name)
     return function;
 }
 
-#define GET_FUNC(x) lib.x = reinterpret_cast<decltype(lib.x)>(get_function(#x))
+static int unavailable_create(Bambu_Tunnel*, char const*) { return -2; }
 
-StaticBambuLib &StaticBambuLib::get(BambuLib *copy)
+static std::mutex bambulib_mutex;
+static BambuLib current_lib = {unavailable_create};
+
+extern "C" BambuLib bambulib_get(void)
 {
-    static StaticBambuLib lib;
-    // first load the library
+    std::lock_guard<std::mutex> lock(bambulib_mutex);
+    return current_lib;
+}
 
-    if (lib.Bambu_Create)
-        return lib;
+#define GET_FUNC(x) lib.x = reinterpret_cast<decltype(lib.x)>(get_function(module, #x))
 
-    if (!module) {
-        module = Slic3r::NetworkAgent::get_bambu_source_entry();
-    }
-
-    if (!module) {
-        BOOST_LOG_TRIVIAL(info) << "can not Load Library";
-    }
-
+void StaticBambuLib::bind(bool available)
+{
+    auto module = available ? Slic3r::NetworkAgent::get_bambu_source_entry() : nullptr;
+    BambuLib lib{};
     GET_FUNC(Bambu_Create);
     GET_FUNC(Bambu_Open);
     GET_FUNC(Bambu_StartStream);
@@ -1881,27 +1875,15 @@ StaticBambuLib &StaticBambuLib::get(BambuLib *copy)
     GET_FUNC(Bambu_FreeLogMsg);
     GET_FUNC(Bambu_Deinit);
 
-    if (!lib.Bambu_Create) {
-        lib.Bambu_Create = Fake_Bambu_Create;
-        if (copy)
-            lib.copies_.push_back(copy);
-    }
-    return lib;
-}
+    if (!lib.Bambu_Create)
+        lib.Bambu_Create = unavailable_create;
 
-void StaticBambuLib::reset()
-{
-    get().Bambu_Create = nullptr;
-    auto &lib = get();
-    for (auto c : lib.copies_)
-        *c = lib;
+    std::lock_guard<std::mutex> lock(bambulib_mutex);
+    current_lib = lib;
 }
 
 void StaticBambuLib::release()
 {
-    if (auto f = get().Bambu_Deinit)
+    if (auto f = bambulib_get().Bambu_Deinit)
         f();
 }
-
-extern "C" BambuLib *bambulib_get() {
-    return &StaticBambuLib::get(); }

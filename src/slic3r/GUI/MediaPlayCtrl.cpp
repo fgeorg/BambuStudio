@@ -29,6 +29,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 #endif
 
+#include <wx/activityindicator.h>
 #include <wx/clipbrd.h>
 #include "wx/evtloop.h"
 #include <wx/dcgraph.h>
@@ -69,6 +70,7 @@ static const char* determine_end_reason(bool user_triggered, int failed_code, co
 MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const wxPoint &pos, const wxSize &size)
     : wxPanel(parent, wxID_ANY, pos, size)
     , m_media_ctrl(media_ctrl)
+    , m_loading_timeout(this)
 {
     SetLabel("MediaPlayCtrl");
     SetBackgroundColour(*wxWHITE);
@@ -85,6 +87,10 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
                 BOOST_LOG_TRIVIAL(warning) << current_exception_message();
             }
             m_pending_start_liveview_json.clear();
+        }
+        if (m_session_connect_success && m_last_state != MEDIASTATE_IDLE) {
+            show_loading(false);
+            SetStatus(_L("Playing..."), false);
         }
         m_session_first_frame_success = true;
         m_session_first_frame_cost_ms = e.GetInt();
@@ -162,6 +168,14 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
     }
     m_button_fullscreen->SetToolTip(_L("Enter Camera Full Screen"));
     m_button_fullscreen->Disable();
+
+    m_loading = new wxActivityIndicator(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(18, 18)));
+    m_loading->Hide();
+    Bind(wxEVT_TIMER, [this](wxTimerEvent &) {
+        if (!m_loading->IsShown()) return;
+        m_failed_code = 2;
+        Stop(_L("Loading failed. Please check the network and try again."));
+    }, m_loading_timeout.GetId());
 
     m_label_status = new Label(this, "");
     m_label_status->SetForegroundColour(wxColour("#323A3C"));
@@ -244,6 +258,7 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
     });
 
     m_label_status->Bind(wxEVT_LEFT_UP, [this](auto &e) {
+        if (!(m_label_status->GetWindowStyle() & LB_HYPERLINK)) return;
         auto url = wxString::Format(L"https://wiki.bambulab.com/%s/software/bambu-studio/faq/live-view", wxGetApp().current_language_code_safe() == "zh_CN" ? "zh" : "en");
         wxLaunchDefaultBrowser(url);
     });
@@ -268,6 +283,7 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
 
     wxBoxSizer * sizer = new wxBoxSizer(wxHORIZONTAL);
     sizer->Add(m_button_play, 0, wxEXPAND | wxALL, 0);
+    sizer->Add(m_loading, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
     sizer->Add(m_label_status, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
     sizer->Add(m_label_stat, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(25));
     sizer->AddStretchSpacer(1);
@@ -293,6 +309,7 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
 
 MediaPlayCtrl::~MediaPlayCtrl()
 {
+    m_loading_timeout.Stop();
     {
         boost::unique_lock lock(m_mutex);
         m_tasks.push_back("<exit>");
@@ -378,7 +395,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
         if (!is_valid_camera(obj->liveview_current_camera)) {
             SetStatus(_L("Current camera is abnormal"), false);
             BOOST_LOG_TRIVIAL(warning) << "invalid camera " << obj->liveview_current_camera;
-        } else if (m_last_state == MEDIASTATE_IDLE) {
+        } else if (m_last_state == MEDIASTATE_IDLE && !m_waiting_for_printer && m_failed_code == 0) {
             SetStatus(_L(""), false);
         }
     }
@@ -408,21 +425,12 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
         m_remote_proto = 0;
         m_device_busy = false;
     }
-    Enable(obj && obj->is_info_ready() && obj->m_push_count > 0);
+    if (m_waiting_for_printer && !m_machine.empty() && machine != m_machine)
+        Stop();
+
     if (machine == m_machine) {
-        if (m_last_state == MEDIASTATE_IDLE && IsEnabled())
+        if (m_last_state == MEDIASTATE_IDLE && printer_ready())
             Play();
-        if (m_last_state == MEDIASTATE_LOADING || m_last_state == MEDIASTATE_INITIALIZING) {
-            auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::system_clock::now() - m_play_timer).count();
-            if (elapsed >= 15) {
-                BOOST_LOG_TRIVIAL(error) << "MediaPlayCtrl: loading/initializing timeout after " << elapsed
-                                         << "s, forcing stop";
-                m_failed_code = 2;
-                Stop(_L("Loading failed. Please check the network and try again."));
-                return;
-            }
-        }
         if (m_last_state == wxMediaState::wxMEDIASTATE_PLAYING) {
             auto now = std::chrono::system_clock::now();
             if (m_play_timer <= now) {
@@ -463,7 +471,9 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
     }
     if (m_last_state != MEDIASTATE_IDLE)
         Stop(" ");
-    if (m_next_retry.IsValid()) // Try open 2 seconds later, to avoid state conflict
+    if (m_waiting_for_printer) {
+        if (printer_ready()) Play();
+    } else if (m_next_retry.IsValid()) // Try open 2 seconds later, to avoid state conflict
         m_next_retry = wxDateTime::Now() + wxTimeSpan::Seconds(2);
     else
         SetStatus("", false);
@@ -550,6 +560,25 @@ void refresh_agora_url(char const* device, char const* dev_ver, char const* chan
     });
 }
 
+bool MediaPlayCtrl::printer_ready() const
+{
+    return m_obj && m_obj->is_info_ready() && m_obj->m_push_count > 0;
+}
+
+void MediaPlayCtrl::show_loading(bool loading)
+{
+    if (loading == m_loading->IsShown()) return;
+    m_loading->Show(loading);
+    if (loading) {
+        m_loading->Start();
+        m_loading_timeout.StartOnce(15000);
+    } else {
+        m_loading_timeout.Stop();
+        m_loading->Stop();
+    }
+    Layout();
+}
+
 void MediaPlayCtrl::Play()
 {
     if (!m_next_retry.IsValid() || wxDateTime::Now() < m_next_retry)
@@ -560,13 +589,21 @@ void MediaPlayCtrl::Play()
         return;
     }
     m_failed_code = 0;
-    if (m_machine.empty()) {
-        Stop(_L("Please confirm if the printer is connected."));
+    if (!printer_ready()) {
+        if (m_user_triggered) {
+            m_waiting_for_printer = true;
+            m_button_play->SetIcon("media_stop");
+            m_media_ctrl->SuppressPauseIcon(true);
+            show_loading(true);
+            SetStatus(_L("Connecting..."), false);
+        }
         return;
     }
-    if (!IsEnabled()) {
-        Stop(_L("Please confirm if the printer is connected."));
-        return;
+    if (m_waiting_for_printer) {
+        m_waiting_for_printer = false;
+        show_loading(false);
+        m_media_ctrl->SuppressPauseIcon(false);
+        m_button_play->SetIcon("media_play");
     }
     if (m_device_busy) {
         Stop(_L("The printer is currently busy downloading. Please try again after it finishes."));
@@ -637,12 +674,13 @@ void MediaPlayCtrl::Play()
     }
 
     m_label_stat->SetLabel({});
-    SetStatus(_L("Initializing..."));
+    show_loading(true);
+    SetStatus(_L("Initializing..."), false);
 
     if (agent) {
         std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
         agent->get_camera_url(m_machine + "|" + m_dev_ver + "|" + protocols[m_remote_proto],
-                [this, m = m_machine, v = agent_version, dv = m_dev_ver, token = std::weak_ptr(m_token)](std::string url) {
+                [this, m = m_machine, v = agent_version, dv = m_dev_ver, request_time = m_play_timer, token = std::weak_ptr(m_token)](std::string url) {
             if (token.expired()) {
                 BOOST_LOG_TRIVIAL(info) << "token has been expired";
                 return;
@@ -661,7 +699,8 @@ void MediaPlayCtrl::Play()
             BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: " << hide_passwd(url, {"?uid=", "channel=", "authkey=", "passwd=", "license=", "token="});
 #endif
 
-            CallAfter([this, m, url] {
+            CallAfter([this, m, url, request_time] {
+                if (request_time != m_play_timer) return;
                 if (m != m_machine) {
                     BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl drop late ttcode for machine: " << KV(log_key::dev_id, m);
                     return;
@@ -695,6 +734,16 @@ void start_ping_test();
 void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
 {
     int last_state = m_last_state;
+    show_loading(false);
+    if (m_waiting_for_printer) {
+        m_waiting_for_printer = false;
+        m_next_retry = wxDateTime();
+        m_user_triggered = false;
+        m_button_play->SetIcon("media_play");
+        m_media_ctrl->SuppressPauseIcon(false);
+        SetStatus(msg.empty() ? _L("Video Stopped.") : msg, false);
+        return;
+    }
 
     if (m_last_state != MEDIASTATE_IDLE) {
         m_pending_start_liveview_json.clear();
@@ -814,7 +863,7 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
 void MediaPlayCtrl::TogglePlay()
 {
     BOOST_LOG_TRIVIAL(info);
-    if (m_last_state != MEDIASTATE_IDLE) {
+    if (m_waiting_for_printer || m_last_state != MEDIASTATE_IDLE) {
         m_next_retry = wxDateTime();
         Stop();
     } else {
@@ -968,7 +1017,7 @@ void MediaPlayCtrl::msw_rescale() {
 
 void MediaPlayCtrl::jump_to_play()
 {
-    if (m_last_state != MEDIASTATE_IDLE)
+    if (m_waiting_for_printer || m_last_state != MEDIASTATE_IDLE)
         return;
     TogglePlay();
 }
@@ -1045,7 +1094,7 @@ void MediaPlayCtrl::start_device_image_flow()
     }
     m_image_transfer = std::make_shared<FileTransferObject>();
 
-    if (!IsEnabled()) {
+    if (!printer_ready()) {
         m_image_token = std::make_shared<int>(0);
         return;
     }
@@ -1154,6 +1203,7 @@ void MediaPlayCtrl::SetDeviceImageUrl(std::string url)
 
 void MediaPlayCtrl::onStateChanged(wxMediaEvent &event)
 {
+    if (m_waiting_for_printer) return;
     auto last_state = m_last_state;
     auto state      = m_media_ctrl->GetState();
     BOOST_LOG_TRIVIAL(info) << state << ", last_state: " << last_state;
@@ -1179,7 +1229,10 @@ void MediaPlayCtrl::onStateChanged(wxMediaEvent &event)
             m_last_state = state;
             m_failed_code = 0;
             m_session_connect_success = true;
-            SetStatus(_L("Playing..."), false);
+            if (m_session_first_frame_success) {
+                show_loading(false);
+                SetStatus(_L("Playing..."), false);
+            }
             if (m_button_camera_switch->IsShown())
                 m_button_camera_switch->Enable();
             m_button_fullscreen->Enable();
@@ -1306,7 +1359,9 @@ bool MediaPlayCtrl::IsStreaming() const { return m_streaming; }
 void MediaPlayCtrl::load()
 {
     m_last_state = MEDIASTATE_LOADING;
-    SetStatus(_L("Loading..."));
+    m_media_ctrl->SuppressPauseIcon(true);
+    show_loading(true);
+    SetStatus(_L("Loading..."), false);
     m_session_connect_success     = false;
     m_session_first_frame_success = false;
     m_session_first_frame_cost_ms = 0;

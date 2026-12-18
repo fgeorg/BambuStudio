@@ -183,6 +183,9 @@ BAMBU_EXPORT void BAMBU_FUNC(Bambu_FreeLogMsg)(tchar const* msg);
 
 #ifdef BAMBU_DYNAMIC
 } BambuLib;
+
+// Snapshot the plugin functions for a new tunnel session.
+BambuLib bambulib_get(void);
 #endif
 
 #ifdef __cplusplus

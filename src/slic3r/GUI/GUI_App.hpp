@@ -891,7 +891,7 @@ public:
     // True while the networking plugin is still being loaded in the background at startup.
     bool            is_network_loading() const { return m_network_loading; }
     // Called by the main frame when the user selects a tab that needs the network agent while it is loading.
-    void            open_tab_after_network_load(int tab) { m_tab_after_network_load = tab; }
+    void            open_tab_after_network_load(int tab);
     void            check_config_updates_from_updater();
     void            check_config_updates_from_menu();
 

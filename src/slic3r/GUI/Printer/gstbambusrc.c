@@ -52,22 +52,8 @@
 
 #include <stdio.h>
 #include <unistd.h>
-#ifndef EXTERNAL_GST_PLUGIN
-#define BAMBU_DYNAMIC
-#endif
-#include "BambuTunnel.h"
-
 #ifdef BAMBU_DYNAMIC
-// From PrinterFileSystem.
-#ifdef __cplusplus
-extern "C"
-#else
-extern
-#endif
-BambuLib *bambulib_get();
-BambuLib *_lib = NULL;
-#define BAMBULIB(x) (_lib->x)
-
+#define BAMBULIB(x) (src->lib.x)
 #else
 #define BAMBULIB(x) (x)
 #endif
@@ -354,12 +340,9 @@ gst_bambusrc_start (GstBaseSrc * bsrc)
   }
 
 #ifdef BAMBU_DYNAMIC
-  if (!_lib) {
-    _lib = bambulib_get();
-    if (!_lib->Bambu_Open) {
-      return FALSE;
-    }
-  }
+  src->lib = bambulib_get();
+  if (!src->lib.Bambu_Open)
+    return FALSE;
 #endif
   if (BAMBULIB(Bambu_Create)(&src->tnl, src->location) != Bambu_success) {
     return FALSE;
