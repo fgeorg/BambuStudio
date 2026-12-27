@@ -8894,7 +8894,10 @@ bool GLCanvas3D::capture_scene(unsigned int w, unsigned int h, const std::string
     m_in_render = true;
     Camera&      camera       = get_active_camera();
     const Camera saved_camera = camera;
-    ScopeGuard   restore([this, &camera, &saved_camera]() {
+    GLint viewport[4];
+    glsafe(::glGetIntegerv(GL_VIEWPORT, viewport));
+    ScopeGuard restore([this, &camera, &saved_camera, &viewport]() {
+        glsafe(::glViewport(viewport[0], viewport[1], viewport[2], viewport[3]));
         camera      = saved_camera;
         m_in_render = false;
         m_dirty     = true;
@@ -8912,7 +8915,7 @@ bool GLCanvas3D::capture_scene(unsigned int w, unsigned int h, const std::string
     camera.update_frustum();
 
     OpenGLManager& ogl_manager = *p_ogl_manager;
-    ogl_manager.set_viewport_size(w, h);
+    // Size only the capture framebuffer. Resizing the shared viewport evicts the window buffers.
     ogl_manager.bind_vao();
     static const std::string frame_name = "capture_scene";
     {
@@ -8924,6 +8927,7 @@ bool GLCanvas3D::capture_scene(unsigned int w, unsigned int h, const std::string
     glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
     _render_background();
 
+    const ImVec2 display_size = ImGui::GetIO().DisplaySize;
     const bool below = !camera.is_looking_downward();
     _render_objects(m_volumes, GLVolumeCollection::ERenderType::Opaque, false);
     _render_bed(below, true);
@@ -8942,8 +8946,10 @@ bool GLCanvas3D::capture_scene(unsigned int w, unsigned int h, const std::string
     pixels.resize(size_t(w) * h * 4);
     const bool ok = ogl_manager.read_pixel(frame_name, 0, 0, w, h, EPixelFormat::RGBA, EPixelDataType::UByte, pixels.data());
 
-    if (m_canvas_type == ECanvasType::CanvasPreview)
+    if (m_canvas_type == ECanvasType::CanvasPreview) {
         wxGetApp().imgui()->render(); // closes the frame; drawn into the discarded buffer
+        wxGetApp().imgui()->set_display_size(display_size.x, display_size.y);
+    }
     ogl_manager.unbind_vao();
     {
         OpenGLManager::FrameBufferModifier back(ogl_manager, OpenGLManager::s_back_frame);
