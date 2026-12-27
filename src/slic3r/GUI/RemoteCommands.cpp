@@ -119,10 +119,12 @@ json describe_dialog(wxDialog* dialog)
 }
 
 // Changing anything while the user is in the middle of a dialog would act behind its back.
-void require_no_dialog()
+void require_idle_ui()
 {
     if (wxDialog* dialog = find_modal_dialog())
         throw CommandError(NeedsAnswer, "a dialog is open in Bambu Studio", describe_dialog(dialog));
+    if (auto* canvas = plater().get_view3D_canvas3D(); canvas && canvas->is_dragging())
+        refuse("an object or gizmo is being dragged; try again after the drag");
 }
 
 json cmd_dialog(const json&)
@@ -314,7 +316,7 @@ json cmd_open(const json& params)
         bad_params("no such file: " + path);
     if (Plater::has_html_unsafe_path_characters(path))
         refuse("Bambu Studio does not open paths containing quotes or angle brackets");
-    require_no_dialog();
+    require_idle_ui();
     refuse_if_slicing();
     const std::string ext = boost::to_lower_copy(fs::path(path).extension().string());
     if (ext == ".3mf") {
@@ -339,7 +341,7 @@ json cmd_open(const json& params)
 
 json cmd_reload(const json& params)
 {
-    require_no_dialog();
+    require_idle_ui();
     refuse_if_slicing();
     const std::string path = project_path();
     if (path.empty() || !fs::is_regular_file(path))
@@ -377,7 +379,7 @@ void refuse_overwrite(const fs::path& path, const json& params)
 
 json cmd_save(const json& params)
 {
-    require_no_dialog();
+    require_idle_ui();
     refuse_if_slicing();
     if (plater().only_gcode_mode() || plater().using_exported_file())
         refuse("the open file is a sliced preview, not a project");
@@ -400,7 +402,7 @@ json cmd_save(const json& params)
 
 json cmd_export_gcode(const json& params)
 {
-    require_no_dialog();
+    require_idle_ui();
     refuse_if_slicing();
     const fs::path path  = output_param(params, true);
     PartPlate&     plate = plate_param(params);
@@ -466,7 +468,7 @@ void after_preset_change()
 
 json cmd_set_preset(const json& params)
 {
-    require_no_dialog();
+    require_idle_ui();
     refuse_if_slicing();
     const Preset::Type type  = type_param(params);
     Tab&               tab   = *wxGetApp().get_tab(type);
@@ -549,7 +551,7 @@ json cmd_settings(const json& params)
 
 json cmd_set(const json& params)
 {
-    require_no_dialog();
+    require_idle_ui();
     refuse_if_slicing();
     Tab&               tab    = *wxGetApp().get_tab(Preset::TYPE_PRINT);
     DynamicPrintConfig config = *tab.get_config();
@@ -650,7 +652,7 @@ json cmd_slice_status(const json& params)
 
 json cmd_slice(const json& params)
 {
-    require_no_dialog();
+    require_idle_ui();
     refuse_if_slicing();
     if (plater().only_gcode_mode() || plater().using_exported_file())
         refuse("the open file is already sliced and has no model");
@@ -791,7 +793,7 @@ json cmd_printers(const json&)
 
 json cmd_select_printer(const json& params)
 {
-    require_no_dialog();
+    require_idle_ui();
     MachineObject& machine = printer_param(params);
     if (machine.is_lan_mode_printer() && !machine.has_access_right())
         refuse("the printer needs its access code entered in Bambu Studio first");
@@ -951,13 +953,17 @@ struct RemotePrint
         s_hidden->m_refresh_timer->Stop();
         s_hidden->Destroy();
         s_hidden = nullptr;
-        if (DeviceManager* manager = wxGetApp().getDeviceManager(); manager && !s_previous_printer.empty() && s_previous_printer != s_printer)
-            manager->set_selected_machine(s_previous_printer);
+        if (DeviceManager* manager = wxGetApp().getDeviceManager(); manager && !s_previous_printer.empty() && s_previous_printer != s_printer) {
+            // The user may have switched printers while the hidden dialog was checking.
+            auto* current = manager->get_selected_machine();
+            if (current && current->get_dev_id() == s_printer)
+                manager->set_selected_machine(s_previous_printer);
+        }
     }
 
     static json open(const json& params)
     {
-        require_no_dialog();
+        require_idle_ui();
         refuse_if_slicing();
         drop_hidden();
         if (plater().only_gcode_mode())
