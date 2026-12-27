@@ -82,6 +82,7 @@
 #include "GUI.hpp"
 #include "GUI_Utils.hpp"
 #include "3DScene.hpp"
+#include "RemoteControl.hpp"
 #include "MainFrame.hpp"
 #include "slic3r/GUI/Widgets/WebView.hpp"
 #include "Plater.hpp"
@@ -1428,6 +1429,7 @@ void GUI_App::post_init()
            }
         }
     }
+    RemoteControl::start();
     BOOST_LOG_TRIVIAL(info) << "finished post_init";
 #ifdef _WIN32
     // Sets window property to mainframe so other instances can indentify it.
@@ -1578,6 +1580,7 @@ void GUI_App::shutdown()
     }
 
     if (m_is_recreating_gui) return;
+    RemoteControl::stop();
     set_closing(true);
     BOOST_LOG_TRIVIAL(info) << "exit";
 }

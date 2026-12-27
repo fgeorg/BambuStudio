@@ -312,6 +312,7 @@ struct QueuePrintContext;
 class SelectMachineDialog : public DPIDialog
 {
 private:
+    friend struct RemotePrint; // RemoteCommands.cpp
     int                                 m_current_filament_id{0};
     int                                 m_print_plate_idx{0};
     int                                 m_print_plate_total{0};

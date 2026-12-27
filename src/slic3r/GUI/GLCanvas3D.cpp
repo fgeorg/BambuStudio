@@ -8883,6 +8883,74 @@ void GLCanvas3D::open_assembly_view()
         agent->track_update_property("assembly_view", std::to_string(++assembly_view_count));
 }
 
+bool GLCanvas3D::capture_scene(unsigned int w, unsigned int h, const std::string& view, const BoundingBoxf3& fit_box, std::vector<unsigned char>& pixels)
+{
+    if (m_in_render || m_canvas == nullptr || !_set_current(true) || !wxGetApp().init_opengl() || (!is_initialized() && !init()))
+        return false;
+    const auto& p_ogl_manager = wxGetApp().get_opengl_manager();
+    if (!p_ogl_manager || !p_ogl_manager->are_framebuffers_supported() || !m_bed.build_volume().valid())
+        return false;
+
+    m_in_render = true;
+    Camera&      camera       = get_active_camera();
+    const Camera saved_camera = camera;
+    ScopeGuard   restore([this, &camera, &saved_camera]() {
+        camera      = saved_camera;
+        m_in_render = false;
+        m_dirty     = true;
+    });
+
+    const std::array<int, 4> window = camera.get_viewport();
+    camera.apply_viewport(0, 0, w, h);
+    if (!view.empty()) {
+        camera.select_view(view);
+        camera.zoom_to_box(fit_box, DefaultCameraZoomToPlateMarginFactor);
+    } else if (window[2] > 0 && window[3] > 0)
+        // zoom is in pixels per mm: keep everything the window shows in frame
+        camera.set_zoom(camera.get_zoom() * std::min(double(w) / window[2], double(h) / window[3]));
+    camera.apply_projection(_max_bounding_box(true, true, true, is_volumes_limit_to_expand_plate()));
+    camera.update_frustum();
+
+    OpenGLManager& ogl_manager = *p_ogl_manager;
+    ogl_manager.set_viewport_size(w, h);
+    ogl_manager.bind_vao();
+    static const std::string frame_name = "capture_scene";
+    {
+        OpenGLManager::FrameBufferModifier frame(ogl_manager, frame_name, ogl_manager.get_msaa_type());
+        frame.set_width(w).set_height(h);
+    }
+    glsafe(::glViewport(0, 0, w, h));
+    glsafe(::glEnable(GL_DEPTH_TEST));
+    glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+    _render_background();
+
+    const bool below = !camera.is_looking_downward();
+    _render_objects(m_volumes, GLVolumeCollection::ERenderType::Opaque, false);
+    _render_bed(below, true);
+    if (m_canvas_type == ECanvasType::CanvasPreview) {
+        _render_platelist(below, true, true, -1);
+        // The toolpath renderer also lays out its legend, which needs an open ImGui frame.
+        ImGuiWrapper& imgui = *wxGetApp().imgui();
+        imgui.set_display_size(static_cast<float>(w), static_cast<float>(h));
+        imgui.new_frame();
+        _render_gcode(w, h);
+    } else {
+        _render_platelist(below, false, false, -1, true, true);
+        _render_objects(m_volumes, GLVolumeCollection::ERenderType::Transparent, false);
+    }
+
+    pixels.resize(size_t(w) * h * 4);
+    const bool ok = ogl_manager.read_pixel(frame_name, 0, 0, w, h, EPixelFormat::RGBA, EPixelDataType::UByte, pixels.data());
+
+    if (m_canvas_type == ECanvasType::CanvasPreview)
+        wxGetApp().imgui()->render(); // closes the frame; drawn into the discarded buffer
+    ogl_manager.unbind_vao();
+    {
+        OpenGLManager::FrameBufferModifier back(ogl_manager, OpenGLManager::s_back_frame);
+    }
+    return ok;
+}
+
 void GLCanvas3D::_refresh_if_shown_on_screen()
 {
     if (_is_shown_on_screen()) {

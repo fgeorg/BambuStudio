@@ -3068,6 +3068,17 @@ size_t NotificationManager::get_notification_count() const
 	return ret;
 }
 
+std::vector<std::pair<NotificationManager::NotificationLevel, std::string>> NotificationManager::get_active_warnings() const
+{
+	std::vector<std::pair<NotificationLevel, std::string>> ret;
+	for (const std::unique_ptr<PopNotification>& notification : m_pop_notifications) {
+		const NotificationData& data = notification->get_data();
+		if (data.level >= NotificationLevel::WarningNotificationLevel && !notification->is_finished() && !notification->is_gray())
+			ret.emplace_back(data.level, data.text1);
+	}
+	return ret;
+}
+
 bool NotificationManager::is_point_over_any_notification(const ImVec2 &point) const
 {
 	for (const std::unique_ptr<PopNotification>& notification : m_pop_notifications) {

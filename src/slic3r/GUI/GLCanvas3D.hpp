@@ -1095,6 +1095,10 @@ public:
     static double                          s_expand_bvh_box_dist;
     static BoundingBoxf3                   s_bvh_expanded_bounds;
     static BoundingBoxf3                   s_first_primary_bounds;
+    // Renders the scene off screen at w x h, without toolbars, gizmos or notifications, and leaves the
+    // window and its camera untouched. An empty view keeps the current camera; otherwise it is a name
+    // Camera::select_view() knows, zoomed to fit_box. Pixels are RGBA, bottom row first.
+    bool capture_scene(unsigned int w, unsigned int h, const std::string& view, const BoundingBoxf3& fit_box, std::vector<unsigned char>& pixels);
     // printable_only == false -> render also non printable volumes as grayed
     // parts_only == false -> render also sla support and pad
     void render_thumbnail(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,
