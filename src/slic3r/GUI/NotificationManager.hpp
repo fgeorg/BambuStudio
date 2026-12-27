@@ -364,6 +364,8 @@ public:
 	bool update_notifications(GLCanvas3D& canvas);
 	// returns number of all notifications shown
 	size_t get_notification_count() const;
+	// level and text of the warnings and errors currently shown
+	std::vector<std::pair<NotificationLevel, std::string>> get_active_warnings() const;
     // returns true if the given screen-space point is inside any notification
     bool is_point_over_any_notification(const ImVec2 &point) const;
 

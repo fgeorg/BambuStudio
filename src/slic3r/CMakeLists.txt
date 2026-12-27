@@ -557,6 +557,9 @@ set(SLIC3R_GUI_SOURCES
     GUI/AuxiliaryDataViewModel.hpp
     GUI/InstanceCheck.cpp
     GUI/InstanceCheck.hpp
+    GUI/RemoteControl.cpp
+    GUI/RemoteControl.hpp
+    GUI/RemoteCommands.cpp
     GUI/Search.cpp
     GUI/Search.hpp
     GUI/FilamentGroupPopup.hpp
