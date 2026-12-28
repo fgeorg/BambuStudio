@@ -43,6 +43,7 @@ struct CommandError : std::runtime_error
 
 // Implemented in RemoteCommands.cpp; GUI thread only.
 nlohmann::json run_command(const std::string& method, const nlohmann::json& params);
+bool           command_running();       // implemented in RemoteControl.cpp
 bool           inside_command_dialog(); // called from the modal loop of a dialog a command raised; implemented in RemoteControl.cpp
 bool           runs_while_busy(const std::string& method); // answers even while another command is in progress
 nlohmann::json top_modal_dialog();                         // null if none

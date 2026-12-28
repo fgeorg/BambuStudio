@@ -256,6 +256,11 @@ private:
     // for wxPD_APP_MODAL case
     wxWindowDisabler *m_winDisabler;
 
+#ifdef __WXGTK__
+    // Focused widget (a GtkWidget) of the parent window from before it was disabled. Weak: reset by GTK if destroyed.
+    void *m_focusBeforeDisable{nullptr};
+#endif
+
     // Temporary event loop created by the dialog itself if there is no
     // currently active loop when it is created.
     wxEventLoop *m_tempEventLoop;

@@ -23,6 +23,10 @@
 
 #include <boost/format.hpp>
 
+#ifdef __WXGTK__
+#include <gtk/gtk.h>
+#endif
+
 // ----------------------------------------------------------------------------
 // constants
 // ----------------------------------------------------------------------------
@@ -973,6 +977,17 @@ void ProgressDialog::DoSetSize(int x, int y, int width, int height, int sizeFlag
 
 void ProgressDialog::DisableOtherWindows()
 {
+#ifdef __WXGTK__
+    // GTK drops the keyboard focus of a window when its focused widget is disabled and does not bring it back
+    // when the widget is enabled again: without this, keys such as Delete do nothing until the next click.
+    if (m_parentTop && !m_focusBeforeDisable) {
+        GtkWidget *toplevel = gtk_widget_get_toplevel(m_parentTop->m_widget);
+        if (GTK_IS_WINDOW(toplevel))
+            m_focusBeforeDisable = gtk_window_get_focus(GTK_WINDOW(toplevel));
+        if (m_focusBeforeDisable)
+            g_object_add_weak_pointer(G_OBJECT(m_focusBeforeDisable), &m_focusBeforeDisable);
+    }
+#endif
     if (HasPDFlag(wxPD_APP_MODAL)) {
 #if defined(__WXOSX__)
         if (m_parentTop) m_parentTop->Disable();
@@ -998,6 +1013,18 @@ void ProgressDialog::ReenableOtherWindows()
     } else {
         if (m_parentTop) m_parentTop->Enable();
     }
+
+#ifdef __WXGTK__
+    if (m_focusBeforeDisable) {
+        GtkWidget *widget = GTK_WIDGET(m_focusBeforeDisable);
+        g_object_remove_weak_pointer(G_OBJECT(widget), &m_focusBeforeDisable);
+        m_focusBeforeDisable = nullptr;
+        // Leave a focus set in the meantime alone. Unlike wxWindow::SetFocus() this does not raise the window.
+        GtkWidget *toplevel = gtk_widget_get_toplevel(widget);
+        if (GTK_IS_WINDOW(toplevel) && gtk_window_get_focus(GTK_WINDOW(toplevel)) == nullptr && gtk_widget_get_mapped(widget))
+            gtk_widget_grab_focus(widget);
+    }
+#endif
 }
 
 // ----------------------------------------------------------------------------

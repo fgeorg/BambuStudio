@@ -12,6 +12,7 @@
 namespace Slic3r { namespace GUI { namespace RemoteControl {
 void start() {}
 void stop() {}
+bool command_running() { return false; }
 bool inside_command_dialog() { return false; }
 }}} // namespace Slic3r::GUI::RemoteControl
 
@@ -451,6 +452,7 @@ std::unique_ptr<Server> s_server;
 
 } // namespace
 
+bool command_running() { return s_running != nullptr; }
 bool inside_command_dialog() { return s_nested; }
 
 void start()

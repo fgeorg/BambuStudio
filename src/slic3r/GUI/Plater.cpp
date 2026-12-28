@@ -223,6 +223,11 @@
 
 #include "HelioReleaseNote.hpp"
 #include "libslic3r/Log.hpp"
+#include "RemoteControl.hpp"
+
+#ifdef __WXGTK__
+#include <gtk/gtk.h>
+#endif
 
 using boost::optional;
 namespace fs = boost::filesystem;
@@ -11601,6 +11606,21 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     bool silence = strategy & LoadStrategy::Silence;
 
     BOOST_LOG_TRIVIAL(info) << boost::format("load_model %1%, load_config %2%, input_files size %3%")%load_model %load_config %input_files.size();
+
+#ifdef __WXGTK__
+    // The loaded objects end up selected, so let the keyboard (Delete, arrows, ...) act on them right away.
+    // Declared before the progress dialog to run after it has enabled the main window again.
+    ScopeGuard focus_canvas([this]() {
+        // Do not take the keyboard from a field the user is typing in while a remote command loads something.
+        GtkWidget *toplevel = gtk_widget_get_toplevel(q->m_widget);
+        GtkWidget *focused  = GTK_IS_WINDOW(toplevel) ? gtk_window_get_focus(GTK_WINDOW(toplevel)) : nullptr;
+        if (RemoteControl::command_running() && (GTK_IS_EDITABLE(focused) || GTK_IS_TEXT_VIEW(focused)))
+            return;
+        // Unlike wxWindow::SetFocus() this does not raise the window.
+        if (wxGLCanvas *canvas = get_current_canvas3D()->get_wxglcanvas())
+            gtk_widget_grab_focus(canvas->m_wxwindow);
+    });
+#endif
 
     const auto loading = _L("Loading") + dots;
     ProgressDialog dlg(loading, "", 100, find_toplevel_parent(q), wxPD_AUTO_HIDE | wxPD_CAN_ABORT | wxPD_APP_MODAL);
