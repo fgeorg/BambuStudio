@@ -6007,6 +6007,11 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         else {
             // BBS: define Alt key to enable volume selection mode
             m_selection.set_volume_selection_mode(evt.AltDown() ? Selection::Volume : Selection::Instance);
+            if (evt.RightDown() || evt.MiddleDown()) {
+                m_mouse.drag.start_position_2D = pos;
+                m_mouse.drag.start_position_3D = Vec3d((double)pos(0), (double)pos(1), 0.0);
+                m_mouse.drag.move_start_threshold_position_2D = pos;
+            }
             if (evt.LeftDown() && evt.ShiftDown() && m_picking_enabled && m_layers_editing.state != LayersEditing::Editing) {
                 if (m_gizmos.get_current_type() != GLGizmosManager::SlaSupports
                     && !m_gizmos.is_paint_gizmo()) {
@@ -6015,6 +6020,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 }
             }
             else {
+                if (evt.LeftDown() && m_hover_volume_idxs.empty()) {
+                    m_mouse.drag.start_position_2D = pos;
+                    m_mouse.drag.move_start_threshold_position_2D = pos;
+                }
                 // Select volume in this 3D canvas.
                 // Don't deselect a volume if layer editing is enabled or any gizmo is active. We want the object to stay selected
                 // during the scene manipulation.
@@ -6196,107 +6205,141 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         }
     }
     else if (evt.Dragging()) {
-        m_mouse.dragging = true;
-
         if (m_layers_editing.state != LayersEditing::Unknown && layer_editing_object_idx != -1) {
+            m_mouse.dragging = true;
             if (m_layers_editing.state == LayersEditing::Editing) {
                 _perform_layer_editing_action(&evt);
                 m_mouse.position = pos.cast<double>();
             }
         }
-        // do not process the dragging if the left mouse was set down in another canvas
         else if (evt.LeftIsDown()) {
-            // if dragging over blank area with left button, rotate
-            if ((any_gizmo_active || m_hover_volume_idxs.empty()) && m_mouse.is_start_position_3D_defined()) {
-                const Vec3d rot = (Vec3d(pos.x(), pos.y(), 0.) - m_mouse.drag.start_position_3D) * (PI * TRACKBALLSIZE / 180.);
-                if (this->m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.is_paint_gizmo()) {
-                    //BBS rotate around target
-                    Camera& camera = get_active_camera();
-                    // Inside a step card the orbit center follows that step's own
-                    // objects, so rotating does not swing around unrelated geometry.
-                    const Vec3d rotate_target = _get_camera_orbit_target().value_or(Vec3d::Zero());
-                    //BBS do not limit rotate in assemble view
-                    camera.rotate_local_with_target(Vec3d(rot.y(), rot.x(), 0.), rotate_target);
-                    //camera.rotate_on_sphere_with_target(rot.x(), rot.y(), false, rotate_target);
+            // Left-drag on blank bed starts marquee/box selection (matching Tinkercad/Unity).
+            if (m_picking_enabled && m_canvas_type != ECanvasType::CanvasAssembleView && !any_gizmo_active
+                && m_hover_volume_idxs.empty() && m_mouse.is_start_position_2D_defined()
+                && m_mouse.is_move_start_threshold_position_2D_defined() && m_mouse.is_move_threshold_met(pos)) {
+                m_mouse.dragging = true;
+                m_rectangle_selection.start_dragging(m_mouse.drag.start_position_2D.cast<double>(), GLSelectionRectangle::Select);
+                m_rectangle_selection.dragging(pos.cast<double>());
+                m_dirty = true;
+            }
+        }
+        else if (evt.RightIsDown() && !evt.ShiftDown()) {
+            // Right-drag rotates camera once movement exceeds threshold (preserves short right-click context menu).
+            if (!m_mouse.rotating) {
+                if (!m_mouse.is_move_start_threshold_position_2D_defined()) {
+                    m_mouse.drag.move_start_threshold_position_2D = pos;
+                    m_mouse.drag.start_position_3D = Vec3d((double)pos(0), (double)pos(1), 0.0);
+                    m_mouse.drag.start_position_2D = pos;
                 }
-                else {
-#ifdef SUPPORT_FEEE_CAMERA
-                    if (wxGetApp().app_config->get("use_free_camera") == "1")
-                        // Virtual track ball (similar to the 3DConnexion mouse).
-                        get_active_camera().rotate_local_around_target(Vec3d(rot.y(), rot.x(), 0.));
-                    else {
-#endif
-                        // Forces camera right vector to be parallel to XY plane in case it has been misaligned using the 3D mouse free rotation.
-                        // It is cheaper to call this function right away instead of testing wxGetApp().plater()->get_mouse3d_controller().connected(),
-                        // which checks an atomics (flushes CPU caches).
-                        // See GH issue #3816.
+                if (m_mouse.panning || m_mouse.is_move_threshold_met(pos)) {
+                    m_mouse.rotating = true;
+                    m_mouse.ignore_right_up = true;
+                }
+            }
+            if (m_mouse.rotating) {
+                m_mouse.dragging = true;
+                if (m_mouse.is_start_position_3D_defined()) {
+                    const Vec3d rot = (Vec3d(pos.x(), pos.y(), 0.) - m_mouse.drag.start_position_3D) * (PI * TRACKBALLSIZE / 180.);
+                    if (this->m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.is_paint_gizmo()) {
+                        //BBS rotate around target
                         Camera& camera = get_active_camera();
-
-                        bool rotate_limit = current_printer_technology() != ptSLA;
-
-                        camera.recover_from_free_camera();
-                        //BBS modify rotation
-                        if (evt.ControlDown() || evt.CmdDown()) {
-                            if ((m_rotation_center.x() == 0.f) && (m_rotation_center.y() == 0.f) && (m_rotation_center.z() == 0.f)) {
-                                auto canvas_w = float(get_canvas_size().get_width());
-                                auto canvas_h = float(get_canvas_size().get_height());
-                                Point screen_center(canvas_w/2, canvas_h/2);
-                                m_rotation_center = _mouse_to_3d(camera, screen_center);
-                                m_rotation_center(2) = 0.f;
-                            }
-                            camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, m_rotation_center);
-                        } else if (const std::optional<Vec3d> orbit_target = _get_camera_orbit_target()) {
-                            camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, *orbit_target);
-                        } else {
-                            camera.rotate_on_sphere(rot.x(), rot.y(), rotate_limit);
-                        }
+                        // Inside a step card the orbit center follows that step's own
+                        // objects, so rotating does not swing around unrelated geometry.
+                        const Vec3d rotate_target = _get_camera_orbit_target().value_or(Vec3d::Zero());
+                        //BBS do not limit rotate in assemble view
+                        camera.rotate_local_with_target(Vec3d(rot.y(), rot.x(), 0.), rotate_target);
+                        //camera.rotate_on_sphere_with_target(rot.x(), rot.y(), false, rotate_target);
+                    }
+                    else {
 #ifdef SUPPORT_FEEE_CAMERA
+                        if (wxGetApp().app_config->get("use_free_camera") == "1")
+                            // Virtual track ball (similar to the 3DConnexion mouse).
+                            get_active_camera().rotate_local_around_target(Vec3d(rot.y(), rot.x(), 0.));
+                        else {
+#endif
+                            // Forces camera right vector to be parallel to XY plane in case it has been misaligned using the 3D mouse free rotation.
+                            // It is cheaper to call this function right away instead of testing wxGetApp().plater()->get_mouse3d_controller().connected(),
+                            // which checks an atomics (flushes CPU caches).
+                            // See GH issue #3816.
+                            Camera& camera = get_active_camera();
+
+                            bool rotate_limit = current_printer_technology() != ptSLA;
+
+                            camera.recover_from_free_camera();
+                            //BBS modify rotation
+                            if (evt.ControlDown() || evt.CmdDown()) {
+                                if ((m_rotation_center.x() == 0.f) && (m_rotation_center.y() == 0.f) && (m_rotation_center.z() == 0.f)) {
+                                    auto canvas_w = float(get_canvas_size().get_width());
+                                    auto canvas_h = float(get_canvas_size().get_height());
+                                    Point screen_center(canvas_w/2, canvas_h/2);
+                                    m_rotation_center = _mouse_to_3d(camera, screen_center);
+                                    m_rotation_center(2) = 0.f;
+                                }
+                                camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, m_rotation_center);
+                            } else if (const std::optional<Vec3d> orbit_target = _get_camera_orbit_target()) {
+                                camera.rotate_on_sphere_with_target(rot.x(), rot.y(), rotate_limit, *orbit_target);
+                            } else {
+                                camera.rotate_on_sphere(rot.x(), rot.y(), rotate_limit);
+                            }
+#ifdef SUPPORT_FEEE_CAMERA
+                        }
+#endif
+                    }
+
+                    m_dirty = true;
+                }
+                m_mouse.drag.start_position_3D = Vec3d((double)pos(0), (double)pos(1), 0.0);
+                m_mouse.drag.start_position_2D = pos;
+            }
+        }
+        else if (evt.MiddleIsDown() || (evt.RightIsDown() && evt.ShiftDown())) {
+            // Middle-drag or Shift+Right-drag pans camera.
+            const bool is_right_pan = evt.RightIsDown() && !evt.MiddleIsDown();
+            if (!m_mouse.panning) {
+                if (!m_mouse.is_move_start_threshold_position_2D_defined()) {
+                    m_mouse.drag.move_start_threshold_position_2D = pos;
+                    m_mouse.drag.start_position_2D = pos;
+                    m_mouse.drag.start_position_3D = Vec3d((double)pos(0), (double)pos(1), 0.0);
+                }
+                if (!is_right_pan || m_mouse.rotating || m_mouse.is_move_threshold_met(pos)) {
+                    m_mouse.panning = true;
+                    if (is_right_pan)
+                        m_mouse.ignore_right_up = true;
+                }
+            }
+            if (m_mouse.panning) {
+                m_mouse.dragging = true;
+                if (m_mouse.is_start_position_2D_defined()) {
+                    // get point in model space at Z = 0
+                    float z = 0.0f;
+                    Camera& camera = get_active_camera();
+                    const Vec3d& cur_pos = _mouse_to_3d(camera, pos, &z);
+                    Vec3d orig = _mouse_to_3d(camera, m_mouse.drag.start_position_2D, &z);
+#ifdef SUPPORT_FREE_CAMERA
+                    if (this->m_canvas_type != ECanvasType::CanvasAssembleView) {
+                        if (wxGetApp().app_config->get("use_free_camera") != "1")
+                            // Forces camera right vector to be parallel to XY plane in case it has been misaligned using the 3D mouse free rotation.
+                            // It is cheaper to call this function right away instead of testing wxGetApp().plater()->get_mouse3d_controller().connected(),
+                            // which checks an atomics (flushes CPU caches).
+                            // See GH issue #3816.
+                            camera.recover_from_free_camera();
                     }
 #endif
-                }
 
-                m_dirty = true;
-            }
-            if (m_mouse.is_move_threshold_met(pos)) {
-                m_mouse.rotating = true;
-            }
-            m_mouse.drag.start_position_3D = Vec3d((double)pos(0), (double)pos(1), 0.0);
-            m_mouse.drag.move_start_threshold_position_2D = pos;
-        }
-        else if (evt.MiddleIsDown() || evt.RightIsDown()) {
-            // If dragging over blank area with right button, pan.
-            if (m_mouse.is_start_position_2D_defined()) {
-                // get point in model space at Z = 0
-                float z = 0.0f;
-                Camera& camera = get_active_camera();
-                const Vec3d& cur_pos = _mouse_to_3d(camera, pos, &z);
-                Vec3d orig = _mouse_to_3d(camera, m_mouse.drag.start_position_2D, &z);
-#ifdef SUPPORT_FREE_CAMERA
-                if (this->m_canvas_type != ECanvasType::CanvasAssembleView) {
-                    if (wxGetApp().app_config->get("use_free_camera") != "1")
-                        // Forces camera right vector to be parallel to XY plane in case it has been misaligned using the 3D mouse free rotation.
-                        // It is cheaper to call this function right away instead of testing wxGetApp().plater()->get_mouse3d_controller().connected(),
-                        // which checks an atomics (flushes CPU caches).
-                        // See GH issue #3816.
-                        camera.recover_from_free_camera();
+                    camera.set_target(camera.get_target() + orig - cur_pos);
+                    m_dirty = true;
                 }
-#endif
-
-                camera.set_target(camera.get_target() + orig - cur_pos);
-                m_dirty = true;
-                m_mouse.ignore_right_up = true;
+                m_mouse.drag.start_position_2D = pos;
+                m_mouse.drag.start_position_3D = Vec3d((double)pos(0), (double)pos(1), 0.0);
             }
-            if (m_mouse.is_move_threshold_met(pos)) {
-                m_mouse.panning = true;
-            }
-            m_mouse.drag.start_position_2D = pos;
-            m_mouse.drag.move_start_threshold_position_2D = pos;
         }
     }
     else if (evt.LeftUp() || evt.MiddleUp() || evt.RightUp()) {
 
         if (evt.LeftUp()) {
             m_selection.stop_dragging();
+        }
+        if (evt.LeftUp() || evt.RightUp()) {
             m_rotation_center(0) = m_rotation_center(1) = m_rotation_center(2) = 0.f;
         }
 
@@ -6324,11 +6367,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             // Click on blank and not exit the gizmo tool
         }
         else if (evt.LeftUp() && m_picking_enabled && m_rectangle_selection.is_dragging() && m_layers_editing.state != LayersEditing::Editing) {
-            //BBS: don't use alt as de-select
-            //if (evt.ShiftDown() || evt.AltDown())
-            if (evt.ShiftDown())
-                _update_selection_from_hover();
-
+            _update_selection_from_hover();
             m_rectangle_selection.stop_dragging();
         }
         else if (left_click_on_blank) {
@@ -6363,58 +6402,60 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 }
         }
         else if (evt.RightUp() && !is_layers_editing_enabled()) {
-            m_mouse.position = pos.cast<double>();
-            // forces a frame render to ensure that m_hover_volume_idxs is updated even when the user right clicks while
-            // the context menu is already shown
-            render();
-            if (!m_hover_volume_idxs.empty()) {
-                // if right clicking on volume, propagate event through callback (shows context menu)
-                int volume_idx = get_first_hover_volume_idx();
-                if (!m_volumes.volumes[volume_idx]->is_wipe_tower // no context menu for the wipe tower
-                    && m_gizmos.get_current_type() != GLGizmosManager::SlaSupports)  // disable context menu when the gizmo is open
-                {
-                    // forces the selection of the volume
-                    /* m_selection.add(volume_idx); // #et_FIXME_if_needed
-                     * To avoid extra "Add-Selection" snapshots,
-                     * call add() with check_for_already_contained=true
-                     * */
-                    m_selection.add(volume_idx, true, true);
-                    m_gizmos.refresh_on_off_state();
-                    post_event(SimpleEvent(EVT_GLCANVAS_OBJECT_SELECT));
-                    m_gizmos.update_data();
-                    // BBS
-                    //wxGetApp().obj_manipul()->set_dirty();
-                    // forces a frame render to update the view before the context menu is shown
+            if (!m_mouse.ignore_right_up) {
+                m_mouse.position = pos.cast<double>();
+                // forces a frame render to ensure that m_hover_volume_idxs is updated even when the user right clicks while
+                // the context menu is already shown
+                render();
+                if (!m_hover_volume_idxs.empty()) {
+                    // if right clicking on volume, propagate event through callback (shows context menu)
+                    int volume_idx = get_first_hover_volume_idx();
+                    if (!m_volumes.volumes[volume_idx]->is_wipe_tower // no context menu for the wipe tower
+                        && m_gizmos.get_current_type() != GLGizmosManager::SlaSupports)  // disable context menu when the gizmo is open
+                    {
+                        // forces the selection of the volume
+                        /* m_selection.add(volume_idx); // #et_FIXME_if_needed
+                         * To avoid extra "Add-Selection" snapshots,
+                         * call add() with check_for_already_contained=true
+                         * */
+                        m_selection.add(volume_idx, true, true);
+                        m_gizmos.refresh_on_off_state();
+                        post_event(SimpleEvent(EVT_GLCANVAS_OBJECT_SELECT));
+                        m_gizmos.update_data();
+                        // BBS
+                        //wxGetApp().obj_manipul()->set_dirty();
+                        // forces a frame render to update the view before the context menu is shown
+                        render();
+                    }
+                }
+
+                //BBS change plate selection
+                if (!m_hover_plate_idxs.empty() && (m_canvas_type == CanvasView3D) && !m_mouse.dragging) {
+                    int hover_idx = m_hover_plate_idxs.front();
+                    wxGetApp().plater()->select_plate_by_hover_id(hover_idx, true);
+                    if (m_hover_volume_idxs.empty())
+                        deselect_all();
                     render();
                 }
-            }
 
-            //BBS change plate selection
-            if (!m_hover_plate_idxs.empty() && (m_canvas_type == CanvasView3D) && !m_mouse.dragging) {
-                int hover_idx = m_hover_plate_idxs.front();
-                wxGetApp().plater()->select_plate_by_hover_id(hover_idx, true);
-                if (m_hover_volume_idxs.empty())
-                    deselect_all();
-                render();
-            }
-
-            Vec2d logical_pos = pos.cast<double>();
+                Vec2d logical_pos = pos.cast<double>();
 #if ENABLE_RETINA_GL
-            const float factor = m_retina_helper->get_scale_factor();
-            logical_pos = logical_pos.cwiseQuotient(Vec2d(factor, factor));
+                const float factor = m_retina_helper->get_scale_factor();
+                logical_pos = logical_pos.cwiseQuotient(Vec2d(factor, factor));
 #endif // ENABLE_RETINA_GL
 
-            if (!m_mouse.ignore_right_up && m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined) {
-                //BBS post right click event
-                if (!m_hover_plate_idxs.empty()) {
-                    post_event(RBtnPlateEvent(EVT_GLCANVAS_PLATE_RIGHT_CLICK, { logical_pos, m_hover_plate_idxs.front() }));
-                }
-                else {
-                    // do not post the event if the user is panning the scene
-                    // or if right click was done over the wipe tower
-                    bool post_right_click_event = m_hover_volume_idxs.empty() || !m_volumes.volumes[get_first_hover_volume_idx()]->is_wipe_tower;
-                    if (post_right_click_event)
-                        post_event(RBtnEvent(EVT_GLCANVAS_RIGHT_CLICK, { logical_pos, m_hover_volume_idxs.empty() }));
+                if (m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined) {
+                    //BBS post right click event
+                    if (!m_hover_plate_idxs.empty()) {
+                        post_event(RBtnPlateEvent(EVT_GLCANVAS_PLATE_RIGHT_CLICK, { logical_pos, m_hover_plate_idxs.front() }));
+                    }
+                    else {
+                        // do not post the event if the user is panning the scene
+                        // or if right click was done over the wipe tower
+                        bool post_right_click_event = m_hover_volume_idxs.empty() || !m_volumes.volumes[get_first_hover_volume_idx()]->is_wipe_tower;
+                        if (post_right_click_event)
+                            post_event(RBtnEvent(EVT_GLCANVAS_RIGHT_CLICK, { logical_pos, m_hover_volume_idxs.empty() }));
+                    }
                 }
             }
         }
@@ -7272,6 +7313,7 @@ void GLCanvas3D::mouse_up_cleanup()
     m_mouse.drag.move_volume_idx = -1;
     m_mouse.set_start_position_3D_as_invalid();
     m_mouse.set_start_position_2D_as_invalid();
+    m_mouse.set_move_start_threshold_position_2D_as_invalid();
     m_mouse.dragging = false;
     m_mouse.rotating = false;
     m_mouse.panning = false;
