@@ -1,0 +1,3 @@
+#pragma once
+
+#define SLIC3R_BUILD_TIME "@SLIC3R_BUILD_TIME@"

@@ -1,6 +1,7 @@
 #include "AboutDialog.hpp"
 #include "I18N.hpp"
 
+#include "libslic3r_build_time.h"
 #include "libslic3r/Utils.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"

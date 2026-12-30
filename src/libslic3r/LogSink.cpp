@@ -1,5 +1,6 @@
 #include "LogSink.hpp"
 
+#include "libslic3r_build_time.h"
 #include "libslic3r_version.h"
 
 #include "slic3r/Utils/BBLUtil.hpp"

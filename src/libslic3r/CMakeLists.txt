@@ -3,9 +3,6 @@ project(libslic3r)
 
 include(PrecompiledHeader)
 
-string(TIMESTAMP COMPILE_TIME %Y%m%d-%H%M%S)
-set(SLIC3R_BUILD_TIME ${COMPILE_TIME})
-
 if("${BBL_RELEASE_TO_PUBLIC}" STREQUAL "0")
 execute_process(
     COMMAND git rev-parse HEAD
@@ -17,6 +14,10 @@ set(SLIC3R_COMPILE_VERSION "${GIT_SHA1}")
 endif()
 
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/libslic3r_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h @ONLY)
+
+# Keep the configure-time timestamp out of the precompiled headers.
+string(TIMESTAMP SLIC3R_BUILD_TIME %Y%m%d-%H%M%S)
+configure_file(libslic3r_build_time.h.in libslic3r_build_time.h @ONLY)
 
 if (MINGW)
     add_compile_options(-Wa,-mbig-obj)
@@ -534,6 +535,7 @@ endif ()
 
 add_library(libslic3r STATIC ${lisbslic3r_sources}
     "${CMAKE_CURRENT_BINARY_DIR}/libslic3r_version.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/libslic3r_build_time.h"
     ${OpenVDBUtils_SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${lisbslic3r_sources})
 
