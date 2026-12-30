@@ -1,4 +1,21 @@
-# Applied as PATCH_COMMAND for oneTBB. Two fixes, both idempotent:
+# oneTBB 2021.5 gives tbbmalloc its own notify_type and call_itt_notify
+# in the same namespace as profiling.h, but with different definitions.
+# Rename the allocator's private enum to distinguish both the type and overload.
+set(_customize "src/tbbmalloc/Customize.h")
+file(READ "${_customize}" _content)
+if(NOT _content MATCHES "enum malloc_notify_type")
+    if(NOT _content MATCHES "enum notify_type")
+        message(FATAL_ERROR "[TBB patch] missing notify_type in ${_customize}")
+    endif()
+    string(REPLACE "notify_type" "malloc_notify_type" _patched "${_content}")
+    file(WRITE "${_customize}" "${_patched}")
+endif()
+
+if(NOT MSVC)
+    return()
+endif()
+
+# MSVC-only fixes:
 #
 # 1. Remove the hard-coded /GL (LTCG) from the MSVC release flags. oneTBB
 #    2021.5 has no option for this (TBB_ENABLE_IPO came later). x64 LTCG

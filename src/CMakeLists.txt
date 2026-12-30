@@ -153,6 +153,11 @@ if (MINGW)
 endif (MINGW)
 
 if (NOT WIN32 AND NOT APPLE)
+    # Parallelize LTO for static dependencies such as oneTBB.
+    if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 10)
+        target_link_options(BambuStudio PRIVATE -flto=auto)
+    endif ()
+
     # Binary name on unix like systems (Linux, Unix)
     set_target_properties(BambuStudio PROPERTIES OUTPUT_NAME "bambu-studio")
     set(SLIC3R_APP_CMD "bambu-studio")
