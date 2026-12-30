@@ -526,7 +526,10 @@ void Tab::create_preset_tab()
         // Events queue is opposite On Linux. wxEVT_SET_FOCUS invokes after wxEVT_TAB_SEL_CHANGED,
         // and a result wxEVT_KILL_FOCUS doesn't invoke for the TextCtrls.
         // So, call SetFocus explicitly for this control before changing of the selection
-        m_tabctrl->SetFocus();
+        // Only needed if the focus is in the settings. Selecting an object in the 3D view or in the object list also
+        // gets here, and must not lose the keyboard to a tab that is about to be hidden, which leaves no focus at all.
+        if (m_parent->IsDescendant(wxWindow::FindFocus()))
+            m_tabctrl->SetFocus();
 #endif
             if (!m_disable_tree_sel_changed_event && !m_pages.empty()) {
                 if (m_page_switch_running)

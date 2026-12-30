@@ -5823,6 +5823,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 #endif /* SLIC3R_DEBUG_MOUSE_EVENTS */
 	}
 
+    if (evt.ButtonDown() && wxWindow::FindFocus() != m_canvas)
+        // Grab keyboard focus on any mouse click event, also on the toolbars.
+        m_canvas->SetFocus();
+
     const auto& p_main_toolbar = get_main_toolbar();
     if (p_main_toolbar) {
         if (p_main_toolbar->on_mouse(evt, *this)) {
@@ -5930,10 +5934,6 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         m_mouse.drag.move_requires_threshold = false;
         m_mouse.set_move_start_threshold_position_2D_as_invalid();
     }
-
-    if (evt.ButtonDown() && wxWindow::FindFocus() != m_canvas)
-        // Grab keyboard focus on any mouse click event.
-        m_canvas->SetFocus();
 
     if (evt.Entering()) {
 //#if defined(__WXMSW__) || defined(__linux__)
